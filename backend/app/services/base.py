@@ -1,15 +1,20 @@
 """模块服务基类：共享查询、登记、动作和统计骨架，业务差异留在各模块文件。"""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from app.store import store
+
+if TYPE_CHECKING:
+    from app.schemas import ActionPayload
 
 
 class BaseModuleService:
     MODULE = ""
     ENTITY = ""
     LIST_FIELDS: list[str] = []
+    # 可用于列表过滤的关联扩展字段（不进入 LIST_FIELDS，因此不改变 CSV 导出列口径）
+    EXTRA_FILTER_FIELDS: list[str] = []
     REQUIRED_FIELDS: list[str] = []
     STATUS_ORDER: list[str] = []
     ACTION_RULES: dict[str, str] = {}
@@ -26,8 +31,9 @@ class BaseModuleService:
         size: int = 20,
     ) -> tuple[list[dict[str, Any]], int]:
         rows = list(store.rows(self.MODULE))
+        filterable = set(self.LIST_FIELDS) | set(self.EXTRA_FILTER_FIELDS)
         for field, expected in (filters or {}).items():
-            if field in self.LIST_FIELDS:
+            if field in filterable:
                 rows = [
                     row for row in rows
                     if expected.casefold() in str(row.get(field, "")).casefold()
@@ -64,11 +70,21 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        payload: "ActionPayload | None" = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, payload)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self,
+        entry_id: int,
+        action: str,
+        payload: "ActionPayload | None" = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"

@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
+from app.services.adoption import adoption_service
 from app.store import store
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
@@ -215,6 +216,23 @@ def warning_to_drill_to_education() -> dict[str, Any]:
 
 
 # ═══════════════════════════════════════════════════════════════
+# 评审/工程工作台按意见编号的关联回查（与 /api/adoption/workbench 同口径）
+# 路径为三段，不会与下方 /{module}/{entry_id}（两段）动态路由冲突。
+# ═══════════════════════════════════════════════════════════════
+
+@router.get("/engineering_treat/workbench/{opinion_code}")
+def engineering_workbench_by_opinion(opinion_code: str) -> dict[str, Any]:
+    """工程工作台按评审意见编号（如 RV-372）返回待开工受理号（如 AD-618）。"""
+    return adoption_service.workbench(opinion_code)
+
+
+@router.get("/expert_review/workbench/{opinion_code}")
+def expert_review_workbench_by_opinion(opinion_code: str) -> dict[str, Any]:
+    """评审工作台按意见编号返回版本资格、段状态与关联受理。"""
+    return adoption_service.workbench(opinion_code)
+
+
+# ═══════════════════════════════════════════════════════════════
 # 通用 CRUD 端点（动态 /{module} 路由）
 # ═══════════════════════════════════════════════════════════════
 
@@ -228,10 +246,11 @@ def list_entries(
     size: int = Query(default=20, ge=1, le=200),
 ) -> PageResult[dict]:
     service = require_service(module)
+    filterable_fields = set(service.LIST_FIELDS) | set(getattr(service, "EXTRA_FILTER_FIELDS", []))
     filters = {
         key: value.strip()
         for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
+        if key in filterable_fields and value.strip()
     }
     items, total = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=page, size=size)
@@ -246,10 +265,11 @@ def export_entries(
     status: str | None = Query(default=None),
 ) -> StreamingResponse:
     service = require_service(module)
+    filterable_fields = set(service.LIST_FIELDS) | set(getattr(service, "EXTRA_FILTER_FIELDS", []))
     filters = {
         key: value.strip()
         for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
+        if key in filterable_fields and value.strip()
     }
     items, _ = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
@@ -291,5 +311,5 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok is not None, message=message, entry=entry)
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload)
+    return ActionResult(ok=entry is not None, message=message, entry=entry)
